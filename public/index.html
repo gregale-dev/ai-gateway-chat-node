@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 1rem; display: flex; flex-direction: column; min-height: 100vh; box-sizing: border-box; }
+  #log { flex: 1; }
+  .msg { padding: .6rem .8rem; border-radius: .6rem; margin: .5rem 0; white-space: pre-wrap; }
+  .user { background: #8882; margin-left: 3rem; }
+  .assistant { border: 1px solid var(--line); margin-right: 3rem; }
+  .rate { display: flex; gap: .3rem; margin-top: .3rem; }
+  .rate button { font-size: .85rem; padding: .1rem .5rem; border: 1px solid var(--line); background: none; border-radius: .4rem; cursor: pointer; }
+  .rate button[aria-pressed="true"] { background: #8883; }
+  .error { color: #c33; }
+  form { display: flex; gap: .5rem; position: sticky; bottom: 0; padding: .5rem 0; background: Canvas; }
+  textarea { flex: 1; font: inherit; padding: .5rem; resize: none; }
+  small { color: GrayText; }
+</style>
+</head>
+<body>
+<h1>Chat</h1>
+<p><small>Calls go through Gregale's AI gateway: capped, metered per user and rated per answer.</small></p>
+<div id="log" aria-live="polite"></div>
+<form id="f">
+  <textarea id="q" rows="2" placeholder="Ask something" required></textarea>
+  <button>Send</button>
+</form>
+<script>
+const log = document.getElementById("log"), form = document.getElementById("f"), q = document.getElementById("q");
+const history = [];
+
+function bubble(role, text = "") {
+  const div = document.createElement("div");
+  div.className = "msg " + role;
+  div.textContent = text;
+  log.append(div);
+  div.scrollIntoView({ block: "end" });
+  return div;
+}
+
+function rating(div, callId) {
+  if (!callId) return;
+  const row = document.createElement("div");
+  row.className = "rate";
+  for (const [label, value] of [["👍", "good"], ["👎", "bad"]]) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = label; b.setAttribute("aria-label", value);
+    b.onclick = async () => {
+      const res = await fetch("/api/feedback", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ call_id: callId, rating: value }) });
+      if (res.ok) row.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    row.append(b);
+  }
+  div.append(row);
+}
+
+form.onsubmit = async (e) => {
+  e.preventDefault();
+  const text = q.value.trim();
+  if (!text) return;
+  q.value = "";
+  history.push({ role: "user", content: text });
+  bubble("user", text);
+  const out = bubble("assistant", "…");
+  const res = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: history.slice(-20) }) });
+  if (!res.ok) {
+    const problem = await res.json().catch(() => ({}));
+    out.textContent = problem.message || "Something went wrong.";
+    out.classList.add("error");
+    history.pop();
+    return;
+  }
+  let answer = "", callId = null, buffer = "", event = "message";
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let idx;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, idx); buffer = buffer.slice(idx + 2);
+      event = "message";
+      let data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      if (event === "meta") callId = JSON.parse(data).call_id;
+      else if (event === "error") { answer += "\n[" + JSON.parse(data).message + "]"; }
+      else if (event === "message") { answer += JSON.parse(data); }
+      out.textContent = answer || "…";
+    }
+  }
+  history.push({ role: "assistant", content: answer });
+  rating(out, callId);
+};
+
+q.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# How Gregale runs this app. See https://gregale.dev/docs/ai-gateway
+# Connect the AI gateway once with:
+#   OPENAI_API_KEY=sk-... gregale add ai --app ai-gateway-chat-node --provider openai
+# It stores the key on Gregale and sets OPENAI_BASE_URL and a placeholder
+# OPENAI_API_KEY on the app.
+access: public
+hosting:
+  start: npm start
+  health: /healthz
